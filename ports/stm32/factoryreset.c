@@ -34,6 +34,7 @@
 
 #if MICROPY_HW_ENABLE_STORAGE
 
+#if defined(MICROPY_HW_F469_SPECTER_FACTORY_RESET)
 static const char fresh_boot_py[] =
 "# boot.py -- run on boot-up\r\n"
 "print('boot.py: starting')\r\n"
@@ -60,6 +61,13 @@ static const char fresh_main_py[] =
 "    for i in range(1000):\r\n"
 "        udisplay.update(30)\r\n"
 ;
+#else
+static const char fresh_boot_py[] =
+"# boot.py -- run on boot-up\r\n";
+
+static const char fresh_main_py[] =
+"# main.py -- put your code here!\r\n";
+#endif
 
 #if MICROPY_HW_ENABLE_USB
 static const char fresh_pybcdc_inf[] =
