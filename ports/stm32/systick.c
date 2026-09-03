@@ -82,6 +82,9 @@ void HAL_Delay(uint32_t Delay) {
         while (uwTick - start < Delay) {
             // Enter sleep mode, waiting for (at least) the SysTick interrupt.
             __WFI();
+            if (SysTick->CTRL & SysTick_CTRL_COUNTFLAG_Msk) {
+                uwTick += 1;
+            }
         }
     } else {
         // IRQs disabled, use mp_hal_delay_ms routine.
@@ -101,6 +104,9 @@ void mp_hal_delay_ms(mp_uint_t Delay) {
             // raise an exception, switch threads or enter sleep mode (waiting for
             // (at least) the SysTick interrupt).
             MICROPY_EVENT_POLL_HOOK
+            if (SysTick->CTRL & SysTick_CTRL_COUNTFLAG_Msk) {
+                uwTick += 1;
+            }
         }
     } else {
         // IRQs disabled, so need to use a busy loop for the delay.
@@ -139,6 +145,9 @@ bool systick_has_passed(uint32_t start_tick, uint32_t delay_ms) {
 void systick_wait_at_least(uint32_t start_tick, uint32_t delay_ms) {
     while (!systick_has_passed(start_tick, delay_ms)) {
         __WFI(); // enter sleep mode, waiting for interrupt
+        if (SysTick->CTRL & SysTick_CTRL_COUNTFLAG_Msk) {
+            uwTick += 1;
+        }
     }
 }
 

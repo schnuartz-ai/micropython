@@ -36,20 +36,29 @@
 
 static const char fresh_boot_py[] =
 "# boot.py -- run on boot-up\r\n"
-"# can run arbitrary Python, but best to keep it minimal\r\n"
-"\r\n"
-"import machine\r\n"
-"import pyb\r\n"
-"pyb.country('US') # ISO 3166-1 Alpha-2 code, eg US, GB, DE, AU\r\n"
-"#pyb.main('main.py') # main script to run after this one\r\n"
-#if MICROPY_HW_ENABLE_USB
-"#pyb.usb_mode('VCP+MSC') # act as a serial and a storage device\r\n"
-"#pyb.usb_mode('VCP+HID') # act as a serial device and a mouse\r\n"
-#endif
+"print('boot.py: starting')\r\n"
+"print('boot.py: done')\r\n"
 ;
 
 static const char fresh_main_py[] =
-"# main.py -- put your code here!\r\n"
+"# main.py -- run Specter DIY firmware\r\n"
+"import pyb\r\n"
+"pyb.LED(1).on()\r\n"
+"try:\r\n"
+"    from main import main\r\n"
+"    main()\r\n"
+"except Exception as e:\r\n"
+"    pyb.LED(3).on()\r\n"
+"    import udisplay\r\n"
+"    udisplay.init()\r\n"
+"    import lvgl as lv\r\n"
+"    th = lv.theme_material_init(210, lv.font_roboto_22)\r\n"
+"    lv.theme_set_current(th)\r\n"
+"    scr = lv.scr_act()\r\n"
+"    lbl = lv.label(scr)\r\n"
+"    lbl.set_text('ERR: ' + str(e)[:200])\r\n"
+"    for i in range(1000):\r\n"
+"        udisplay.update(30)\r\n"
 ;
 
 #if MICROPY_HW_ENABLE_USB
