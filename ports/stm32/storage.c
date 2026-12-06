@@ -45,23 +45,29 @@ static bool storage_is_initialised = false;
 
 static void storage_systick_callback(uint32_t ticks_ms);
 
-void storage_init(void) {
+int storage_init(void) {
     if (!storage_is_initialised) {
-        storage_is_initialised = true;
-
         systick_enable_dispatch(SYSTICK_DISPATCH_STORAGE, storage_systick_callback);
 
-        MICROPY_HW_BDEV_IOCTL(BDEV_IOCTL_INIT, 0);
+        int ret = MICROPY_HW_BDEV_IOCTL(BDEV_IOCTL_INIT, 0);
+        if (ret != 0) {
+            return ret;
+        }
 
         #if defined(MICROPY_HW_BDEV2_IOCTL)
-        MICROPY_HW_BDEV2_IOCTL(BDEV_IOCTL_INIT, 0);
+        ret = MICROPY_HW_BDEV2_IOCTL(BDEV_IOCTL_INIT, 0);
+        if (ret != 0) {
+            return ret;
+        }
         #endif
 
         // Enable the flash IRQ, which is used to also call our storage IRQ handler
         // It must go at the same priority as USB (see comment in irq.h).
         NVIC_SetPriority(FLASH_IRQn, IRQ_PRI_FLASH);
         HAL_NVIC_EnableIRQ(FLASH_IRQn);
+        storage_is_initialised = true;
     }
+    return 0;
 }
 
 uint32_t storage_get_block_size(void) {
@@ -92,11 +98,15 @@ void FLASH_IRQHandler(void) {
     IRQ_EXIT(FLASH_IRQn);
 }
 
-void storage_flush(void) {
-    MICROPY_HW_BDEV_IOCTL(BDEV_IOCTL_SYNC, 0);
+int storage_flush(void) {
+    int ret = MICROPY_HW_BDEV_IOCTL(BDEV_IOCTL_SYNC, 0);
     #if defined(MICROPY_HW_BDEV2_IOCTL)
-    MICROPY_HW_BDEV2_IOCTL(BDEV_IOCTL_SYNC, 0);
+    int ret2 = MICROPY_HW_BDEV2_IOCTL(BDEV_IOCTL_SYNC, 0);
+    if (ret == 0) {
+        ret = ret2;
+    }
     #endif
+    return ret;
 }
 
 static void build_partition(uint8_t *buf, int boot, int type, uint32_t start_block, uint32_t num_blocks) {
@@ -221,6 +231,30 @@ int storage_write_blocks(const uint8_t *src, uint32_t block_num, uint32_t num_bl
         }
     }
     return 0; // success
+}
+
+int storage_read_blocks_persistent(uint8_t *dest, uint32_t block_num, uint32_t num_blocks) {
+    #if defined(MICROPY_HW_BDEV_READBLOCKS_RAW)
+    uint32_t part1_blocks = MICROPY_HW_BDEV_IOCTL(BDEV_IOCTL_NUM_BLOCKS, 0);
+    if (block_num >= FLASH_PART1_START_BLOCK) {
+        uint32_t offset = block_num - FLASH_PART1_START_BLOCK;
+        if (offset <= part1_blocks && num_blocks <= part1_blocks - offset) {
+            return MICROPY_HW_BDEV_READBLOCKS_RAW(dest, offset, num_blocks);
+        }
+    }
+    #endif
+
+    #if defined(MICROPY_HW_BDEV2_READBLOCKS_PERSISTENT)
+    uint32_t part2_blocks = MICROPY_HW_BDEV2_IOCTL(BDEV_IOCTL_NUM_BLOCKS, 0);
+    if (block_num >= FLASH_PART2_START_BLOCK) {
+        uint32_t offset = block_num - FLASH_PART2_START_BLOCK;
+        if (offset <= part2_blocks && num_blocks <= part2_blocks - offset) {
+            return MICROPY_HW_BDEV2_READBLOCKS_PERSISTENT(dest, offset, num_blocks);
+        }
+    }
+    #endif
+
+    return -MP_EIO;
 }
 
 /******************************************************************************/
@@ -360,13 +394,30 @@ STATIC mp_obj_t pyb_flash_writeblocks(size_t n_args, const mp_obj_t *args) {
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(pyb_flash_writeblocks_obj, 3, 4, pyb_flash_writeblocks);
 
+STATIC mp_obj_t pyb_flash_readblocks_persistent(mp_obj_t self_in, mp_obj_t block_num_in, mp_obj_t buf_in) {
+    if (self_in != MP_OBJ_FROM_PTR(&pyb_flash_obj)) {
+        return MP_OBJ_NEW_SMALL_INT(-MP_EINVAL);
+    }
+    uint32_t block_num = mp_obj_get_int(block_num_in);
+    mp_buffer_info_t bufinfo;
+    mp_get_buffer_raise(buf_in, &bufinfo, MP_BUFFER_WRITE);
+    if (bufinfo.len % FLASH_BLOCK_SIZE != 0) {
+        return MP_OBJ_NEW_SMALL_INT(-MP_EINVAL);
+    }
+    return MP_OBJ_NEW_SMALL_INT(storage_read_blocks_persistent(
+        bufinfo.buf, block_num, bufinfo.len / FLASH_BLOCK_SIZE));
+}
+STATIC MP_DEFINE_CONST_FUN_OBJ_3(pyb_flash_readblocks_persistent_obj, pyb_flash_readblocks_persistent);
+
 STATIC mp_obj_t pyb_flash_ioctl(mp_obj_t self_in, mp_obj_t cmd_in, mp_obj_t arg_in) {
     pyb_flash_obj_t *self = MP_OBJ_TO_PTR(self_in);
     mp_int_t cmd = mp_obj_get_int(cmd_in);
     switch (cmd) {
         case MP_BLOCKDEV_IOCTL_INIT: {
-            mp_int_t ret = 0;
-            storage_init();
+            mp_int_t ret = storage_init();
+            if (ret != 0) {
+                return MP_OBJ_NEW_SMALL_INT(ret);
+            }
             if (mp_obj_get_int(arg_in) == 1) {
                 // Will be using extended block protocol
                 if (self == &pyb_flash_obj) {
@@ -380,8 +431,8 @@ STATIC mp_obj_t pyb_flash_ioctl(mp_obj_t self_in, mp_obj_t cmd_in, mp_obj_t arg_
             }
             return MP_OBJ_NEW_SMALL_INT(ret);
         }
-        case MP_BLOCKDEV_IOCTL_DEINIT: storage_flush(); return MP_OBJ_NEW_SMALL_INT(0); // TODO properly
-        case MP_BLOCKDEV_IOCTL_SYNC: storage_flush(); return MP_OBJ_NEW_SMALL_INT(0);
+        case MP_BLOCKDEV_IOCTL_DEINIT: return MP_OBJ_NEW_SMALL_INT(storage_flush());
+        case MP_BLOCKDEV_IOCTL_SYNC: return MP_OBJ_NEW_SMALL_INT(storage_flush());
 
         case MP_BLOCKDEV_IOCTL_BLOCK_COUNT: {
             mp_int_t n;
@@ -426,6 +477,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_3(pyb_flash_ioctl_obj, pyb_flash_ioctl);
 
 STATIC const mp_rom_map_elem_t pyb_flash_locals_dict_table[] = {
     { MP_ROM_QSTR(MP_QSTR_readblocks), MP_ROM_PTR(&pyb_flash_readblocks_obj) },
+    { MP_ROM_QSTR(MP_QSTR_readblocks_persistent), MP_ROM_PTR(&pyb_flash_readblocks_persistent_obj) },
     { MP_ROM_QSTR(MP_QSTR_writeblocks), MP_ROM_PTR(&pyb_flash_writeblocks_obj) },
     { MP_ROM_QSTR(MP_QSTR_ioctl), MP_ROM_PTR(&pyb_flash_ioctl_obj) },
 };

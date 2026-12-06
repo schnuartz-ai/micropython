@@ -60,7 +60,9 @@ extern struct _spi_bdev_t spi_bdev;
 )
 #define MICROPY_HW_BDEV2_READBLOCKS(dest, bl, n) spi_bdev_readblocks(&spi_bdev, (dest), (bl), (n))
 #define MICROPY_HW_BDEV2_WRITEBLOCKS(src, bl, n) spi_bdev_writeblocks(&spi_bdev, (src), (bl), (n))
+#define MICROPY_HW_BDEV2_READBLOCKS_PERSISTENT(dest, bl, n) spi_bdev_readblocks_persistent(&spi_bdev, (dest), (bl), (n))
 #endif
+#define MICROPY_HW_BDEV_READBLOCKS_RAW(dest, bl, n) flash_bdev_readblocks_raw((dest), (bl), (n))
 // The volume label used when creating the secondary flash filesystem
 #define MICROPY_HW_FLASH_FS2_LABEL "pybqspi"
 // The mount point for the secondary flash filesystem
