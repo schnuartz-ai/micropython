@@ -132,6 +132,9 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(pyb_country_obj, 0, 1, pyb_country);
 
 STATIC const mp_rom_map_elem_t pyb_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_pyb) },
+#ifdef MICROPY_HW_F469DISC_DISABLE_QSPI
+    { MP_ROM_QSTR(MP_QSTR_f469_qspi_disabled), MP_ROM_INT(MICROPY_HW_F469DISC_DISABLE_QSPI) },
+#endif
 
     { MP_ROM_QSTR(MP_QSTR_fault_debug), MP_ROM_PTR(&pyb_fault_debug_obj) },
 

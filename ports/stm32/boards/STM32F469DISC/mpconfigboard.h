@@ -17,9 +17,6 @@ void STM32F469DISC_board_early_init(void);
 #define MICROPY_HW_ENABLE_SDCARD    (1)
 #define MICROPY_PY_UCRYPTOLIB_CONSTS (1)
 
-// USART2 hardware defective on this board; use USB VCP instead.
-#define MICROPY_HW_F469_SYSTICK_COUNTFLAG_FALLBACK (1)
-
 // use external SPI flash for storage
 #define MICROPY_HW_SPIFLASH_SIZE_BITS (128 * 1024 * 1024)
 
