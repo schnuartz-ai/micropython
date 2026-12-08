@@ -183,9 +183,8 @@ STATIC int vfs_mount_and_chdir(mp_obj_t bdev, mp_obj_t mount_point) {
 
 // avoid inlining to avoid stack usage within main()
 MP_NOINLINE STATIC bool init_flash_fs(uint reset_mode) {
-    if (reset_mode == 3) {
-        // Asked by user to reset filesystem
-        factory_reset_create_filesystem(1, MICROPY_HW_FLASH_FS_LABEL);
+    if (reset_mode == 3 && factory_reset_create_filesystem(1, MICROPY_HW_FLASH_FS_LABEL) != 0) {
+        return false;
     }
 
     // Default block device to entire flash storage
@@ -687,6 +686,19 @@ soft_reset:
     #endif
     #endif
 
+    #if MICROPY_HW_F469_SPECTER_FACTORY_RESET
+    if (reset_mode == 3) {
+        specter_wipe_request();
+    }
+    bool wipe_pending = specter_wipe_pending();
+    if (wipe_pending) {
+        if (specter_wipe_recover() != 0) {
+            specter_storage_halt();
+        }
+        reset_mode = 1;
+    }
+    #endif
+
     // Initialise the local flash filesystem.
     // Create it if needed, mount in on /flash, and set it as current dir.
     bool mounted_flash = false;
@@ -704,6 +716,16 @@ soft_reset:
     mounted_flash = init_flash_fs(reset_mode);
     #endif // defined(MICROPY_HW_BDEV2_IOCTL)
     #endif // MICROPY_HW_ENABLE_STORAGE
+
+    #if MICROPY_HW_F469_SPECTER_FACTORY_RESET
+    if (!mounted_flash
+        #if defined(MICROPY_HW_BDEV2_IOCTL)
+        || !mounted_flash2
+        #endif
+        || (wipe_pending && specter_wipe_finish() != 0)) {
+        specter_storage_halt();
+    }
+    #endif
 
     bool mounted_sdcard = false;
     #if MICROPY_HW_SDCARD_MOUNT_AT_BOOT

@@ -28,7 +28,15 @@
 
 #include "lib/oofatfs/ff.h"
 
-void factory_reset_make_files(FATFS *fatfs);
+int factory_reset_make_files(FATFS *fatfs);
 int factory_reset_create_filesystem(uint part_num, const TCHAR* label);
+
+#if MICROPY_HW_F469_SPECTER_FACTORY_RESET
+bool specter_wipe_pending(void);
+int specter_wipe_recover(void);
+int specter_wipe_finish(void);
+NORETURN void specter_wipe_request(void);
+NORETURN void specter_storage_halt(void);
+#endif
 
 #endif // MICROPY_INCLUDED_STM32_FACTORYRESET_H
