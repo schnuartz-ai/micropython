@@ -183,8 +183,9 @@ STATIC int vfs_mount_and_chdir(mp_obj_t bdev, mp_obj_t mount_point) {
 
 // avoid inlining to avoid stack usage within main()
 MP_NOINLINE STATIC bool init_flash_fs(uint reset_mode) {
-    if (reset_mode == 3 && factory_reset_create_filesystem(1, MICROPY_HW_FLASH_FS_LABEL) != 0) {
-        return false;
+    if (reset_mode == 3) {
+        // Asked by user to reset filesystem
+        factory_reset_create_filesystem(1, MICROPY_HW_FLASH_FS_LABEL);
     }
 
     // Default block device to entire flash storage

@@ -39,7 +39,7 @@
 
 #if MICROPY_HW_ENABLE_STORAGE
 
-#if defined(MICROPY_HW_F469_SPECTER_FACTORY_RESET)
+#if MICROPY_HW_F469_SPECTER_FACTORY_RESET
 static const char fresh_boot_py[] =
 "# boot.py -- run on boot-up\r\n"
 "print('boot.py: starting')\r\n"
@@ -68,10 +68,22 @@ static const char fresh_main_py[] =
 ;
 #else
 static const char fresh_boot_py[] =
-"# boot.py -- run on boot-up\r\n";
+"# boot.py -- run on boot-up\r\n"
+"# can run arbitrary Python, but best to keep it minimal\r\n"
+"\r\n"
+"import machine\r\n"
+"import pyb\r\n"
+"pyb.country('US') # ISO 3166-1 Alpha-2 code, eg US, GB, DE, AU\r\n"
+"#pyb.main('main.py') # main script to run after this one\r\n"
+#if MICROPY_HW_ENABLE_USB
+"#pyb.usb_mode('VCP+MSC') # act as a serial and a storage device\r\n"
+"#pyb.usb_mode('VCP+HID') # act as a serial device and a mouse\r\n"
+#endif
+;
 
 static const char fresh_main_py[] =
-"# main.py -- put your code here!\r\n";
+"# main.py -- put your code here!\r\n"
+;
 #endif
 
 #if MICROPY_HW_ENABLE_USB
@@ -109,6 +121,8 @@ static const factory_file_t factory_files[] = {
     {"README.txt", sizeof(fresh_readme_txt) - 1, fresh_readme_txt},
     #endif
 };
+
+#if MICROPY_HW_F469_SPECTER_FACTORY_RESET
 
 MP_WEAK int factory_reset_make_files(FATFS *fatfs) {
     for (size_t i = 0; i < MP_ARRAY_SIZE(factory_files); ++i) {
@@ -150,12 +164,18 @@ MP_WEAK int factory_reset_create_filesystem(uint part_num, const TCHAR *label) {
     return ret;
 }
 
-#if MICROPY_HW_F469_SPECTER_FACTORY_RESET
-
 extern const uint32_t _specter_wipe_start;
 #define WIPE_SECTOR_SIZE (128 * 1024)
 #define WIPE_CHUNK_BLOCKS (8)
 #define WIPE_RECORD ((volatile const uint32_t *)&_specter_wipe_start)
+
+static bool wipe_completed;
+
+bool specter_take_completed_wipe(void) {
+    bool completed = wipe_completed;
+    wipe_completed = false;
+    return completed;
+}
 
 bool specter_wipe_pending(void) {
     // Any partially programmed word is treated as pending after a power cut.
@@ -264,8 +284,51 @@ int specter_wipe_finish(void) {
         return -MP_EIO;
     }
     led_state(4, 0);
+    wipe_completed = true;
     return 0;
 }
+#else // Generic STM32 factory reset
+
+MP_WEAK void factory_reset_make_files(FATFS *fatfs) {
+    for (int i = 0; i < MP_ARRAY_SIZE(factory_files); ++i) {
+        const factory_file_t *f = &factory_files[i];
+        FIL fp;
+        FRESULT res = f_open(fatfs, &fp, f->name, FA_WRITE | FA_CREATE_ALWAYS);
+        if (res == FR_OK) {
+            UINT n;
+            f_write(&fp, f->data, f->len, &n);
+            f_close(&fp);
+        }
+    }
+}
+
+MP_WEAK int factory_reset_create_filesystem(uint part_num, const TCHAR* label) {
+    // LED on to indicate creation of local filesystem
+    led_state(PYB_LED_GREEN, 1);
+    uint32_t start_tick = HAL_GetTick();
+
+    fs_user_mount_t vfs;
+    pyb_flash_init_vfs(&vfs, part_num);
+    uint8_t working_buf[FF_MAX_SS];
+    FRESULT res = f_mkfs(&vfs.fatfs, FM_FAT, 0, working_buf, sizeof(working_buf));
+    if (res != FR_OK) {
+        mp_printf(&mp_plat_print, "MPY: can't create flash filesystem\n");
+        return -MP_ENODEV;
+    }
+
+    // Set label
+    f_setlabel(&vfs.fatfs, label);
+
+    // Populate the filesystem with factory files
+    factory_reset_make_files(&vfs.fatfs);
+
+    // Keep LED on for at least 200ms
+    systick_wait_at_least(start_tick, 200);
+    led_state(PYB_LED_GREEN, 0);
+
+    return 0; // success
+}
+
 #endif // MICROPY_HW_F469_SPECTER_FACTORY_RESET
 
 #endif // MICROPY_HW_ENABLE_STORAGE

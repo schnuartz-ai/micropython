@@ -456,6 +456,9 @@ STATIC int mp_spiflash_cached_write_part(mp_spiflash_t *self, uint32_t addr, siz
             }
         }
         #endif
+        // A failed read can overwrite part of the buffer. Its old contents
+        // remain authoritative only until a replacement read starts.
+        cache->block = 0xffffffff;
         int ret = mp_spiflash_read_data(self, addr, SECTOR_SIZE, cache->buf);
         if (ret != 0) {
             return ret;
