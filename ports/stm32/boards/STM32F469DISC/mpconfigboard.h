@@ -41,9 +41,18 @@ void STM32F469DISC_board_early_init(void);
 
 #endif // MICROPY_F469DISC_USE_SOFTSPI
 
-// block device config for SPI flash
+#ifndef MICROPY_HW_F469DISC_DISABLE_QSPI
+#define MICROPY_HW_F469DISC_DISABLE_QSPI (0)
+#endif
+#if !MICROPY_HW_F469DISC_DISABLE_QSPI
 extern const struct _mp_spiflash_config_t spiflash_config;
 extern struct _spi_bdev_t spi_bdev;
+// #define MICROPY_HW_BDEV2_IOCTL(op, arg) ( \
+//     (op) == BDEV_IOCTL_NUM_BLOCKS ? (MICROPY_HW_SPIFLASH_SIZE_BITS / 8 / FLASH_BLOCK_SIZE) : \
+//     (op) == BDEV_IOCTL_INIT ? spi_bdev_ioctl(&spi_bdev, (op), (uint32_t)&spiflash_config) : \
+//     spi_bdev_ioctl(&spi_bdev, (op), (arg)) \
+// )
+// #define MICROPY_HW_BDEV2_READBLOCKS(dest, bl, n) spi_bdev_readblocks(&spi_bdev, (dest), (bl, n))
 #define MICROPY_HW_BDEV2_IOCTL(op, arg) ( \
     (op) == BDEV_IOCTL_NUM_BLOCKS ? (MICROPY_HW_SPIFLASH_SIZE_BITS / 8 / FLASH_BLOCK_SIZE) : \
     (op) == BDEV_IOCTL_INIT ? spi_bdev_ioctl(&spi_bdev, (op), (uint32_t)&spiflash_config) : \
@@ -51,6 +60,9 @@ extern struct _spi_bdev_t spi_bdev;
 )
 #define MICROPY_HW_BDEV2_READBLOCKS(dest, bl, n) spi_bdev_readblocks(&spi_bdev, (dest), (bl), (n))
 #define MICROPY_HW_BDEV2_WRITEBLOCKS(src, bl, n) spi_bdev_writeblocks(&spi_bdev, (src), (bl), (n))
+#define MICROPY_HW_BDEV2_READBLOCKS_PERSISTENT(dest, bl, n) spi_bdev_readblocks_persistent(&spi_bdev, (dest), (bl), (n))
+#endif
+#define MICROPY_HW_BDEV_READBLOCKS_RAW(dest, bl, n) flash_bdev_readblocks_raw((dest), (bl), (n))
 // The volume label used when creating the secondary flash filesystem
 #define MICROPY_HW_FLASH_FS2_LABEL "pybqspi"
 // The mount point for the secondary flash filesystem
@@ -139,4 +151,3 @@ extern struct _spi_bdev_t spi_bdev;
 #define MICROPY_HW_USB_FS (1)
 #define MICROPY_HW_USB_VBUS_DETECT_PIN (pin_A9)
 #define MICROPY_HW_USB_OTG_ID_PIN      (pin_A10)
-

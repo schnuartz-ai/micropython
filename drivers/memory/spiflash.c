@@ -50,33 +50,36 @@
 #define PAGE_SIZE (256) // maximum bytes we can write in one SPI transfer
 #define SECTOR_SIZE MP_SPIFLASH_ERASE_BLOCK_SIZE
 
-STATIC void mp_spiflash_acquire_bus(mp_spiflash_t *self) {
+STATIC int mp_spiflash_acquire_bus(mp_spiflash_t *self) {
     const mp_spiflash_config_t *c = self->config;
     if (c->bus_kind == MP_SPIFLASH_BUS_QSPI) {
-        c->bus.u_qspi.proto->ioctl(c->bus.u_qspi.data, MP_QSPI_IOCTL_BUS_ACQUIRE);
+        return c->bus.u_qspi.proto->ioctl(c->bus.u_qspi.data, MP_QSPI_IOCTL_BUS_ACQUIRE);
     }
+    return 0;
 }
 
-STATIC void mp_spiflash_release_bus(mp_spiflash_t *self) {
+STATIC int mp_spiflash_release_bus(mp_spiflash_t *self) {
     const mp_spiflash_config_t *c = self->config;
     if (c->bus_kind == MP_SPIFLASH_BUS_QSPI) {
-        c->bus.u_qspi.proto->ioctl(c->bus.u_qspi.data, MP_QSPI_IOCTL_BUS_RELEASE);
+        return c->bus.u_qspi.proto->ioctl(c->bus.u_qspi.data, MP_QSPI_IOCTL_BUS_RELEASE);
     }
+    return 0;
 }
 
-STATIC void mp_spiflash_write_cmd_data(mp_spiflash_t *self, uint8_t cmd, size_t len, uint32_t data) {
+STATIC int mp_spiflash_write_cmd_data(mp_spiflash_t *self, uint8_t cmd, size_t len, uint32_t data) {
     const mp_spiflash_config_t *c = self->config;
     if (c->bus_kind == MP_SPIFLASH_BUS_SPI) {
         // Note: len/data are unused for standard SPI
         mp_hal_pin_write(c->bus.u_spi.cs, 0);
         c->bus.u_spi.proto->transfer(c->bus.u_spi.data, 1, &cmd, NULL);
         mp_hal_pin_write(c->bus.u_spi.cs, 1);
+        return 0;
     } else {
-        c->bus.u_qspi.proto->write_cmd_data(c->bus.u_qspi.data, cmd, len, data);
+        return c->bus.u_qspi.proto->write_cmd_data(c->bus.u_qspi.data, cmd, len, data);
     }
 }
 
-STATIC void mp_spiflash_write_cmd_addr_data(mp_spiflash_t *self, uint8_t cmd, uint32_t addr, size_t len, const uint8_t *src) {
+STATIC int mp_spiflash_write_cmd_addr_data(mp_spiflash_t *self, uint8_t cmd, uint32_t addr, size_t len, const uint8_t *src) {
     const mp_spiflash_config_t *c = self->config;
     if (c->bus_kind == MP_SPIFLASH_BUS_SPI) {
         uint8_t buf[4] = {cmd, addr >> 16, addr >> 8, addr};
@@ -86,12 +89,13 @@ STATIC void mp_spiflash_write_cmd_addr_data(mp_spiflash_t *self, uint8_t cmd, ui
             c->bus.u_spi.proto->transfer(c->bus.u_spi.data, len, src, NULL);
         }
         mp_hal_pin_write(c->bus.u_spi.cs, 1);
+        return 0;
     } else {
-        c->bus.u_qspi.proto->write_cmd_addr_data(c->bus.u_qspi.data, cmd, addr, len, src);
+        return c->bus.u_qspi.proto->write_cmd_addr_data(c->bus.u_qspi.data, cmd, addr, len, src);
     }
 }
 
-STATIC uint32_t mp_spiflash_read_cmd(mp_spiflash_t *self, uint8_t cmd, size_t len) {
+STATIC int mp_spiflash_read_cmd(mp_spiflash_t *self, uint8_t cmd, size_t len, uint32_t *value) {
     const mp_spiflash_config_t *c = self->config;
     if (c->bus_kind == MP_SPIFLASH_BUS_SPI) {
         uint32_t buf;
@@ -99,13 +103,17 @@ STATIC uint32_t mp_spiflash_read_cmd(mp_spiflash_t *self, uint8_t cmd, size_t le
         c->bus.u_spi.proto->transfer(c->bus.u_spi.data, 1, &cmd, NULL);
         c->bus.u_spi.proto->transfer(c->bus.u_spi.data, len, (void*)&buf, (void*)&buf);
         mp_hal_pin_write(c->bus.u_spi.cs, 1);
-        return buf;
+        *value = buf;
+        return 0;
     } else {
-        return c->bus.u_qspi.proto->read_cmd(c->bus.u_qspi.data, cmd, len);
+        return c->bus.u_qspi.proto->read_cmd(c->bus.u_qspi.data, cmd, len, value);
     }
 }
 
-STATIC void mp_spiflash_read_data(mp_spiflash_t *self, uint32_t addr, size_t len, uint8_t *dest) {
+STATIC int mp_spiflash_read_data(mp_spiflash_t *self, uint32_t addr, size_t len, uint8_t *dest) {
+    if (len == 0) {
+        return 0;
+    }
     const mp_spiflash_config_t *c = self->config;
     if (c->bus_kind == MP_SPIFLASH_BUS_SPI) {
         uint8_t buf[4] = {CMD_READ, addr >> 16, addr >> 8, addr};
@@ -113,23 +121,29 @@ STATIC void mp_spiflash_read_data(mp_spiflash_t *self, uint32_t addr, size_t len
         c->bus.u_spi.proto->transfer(c->bus.u_spi.data, 4, buf, NULL);
         c->bus.u_spi.proto->transfer(c->bus.u_spi.data, len, dest, dest);
         mp_hal_pin_write(c->bus.u_spi.cs, 1);
+        return 0;
     } else {
-        c->bus.u_qspi.proto->read_cmd_qaddr_qdata(c->bus.u_qspi.data, CMD_C4READ, addr, len, dest);
+        return c->bus.u_qspi.proto->read_cmd_qaddr_qdata(c->bus.u_qspi.data, CMD_C4READ, addr, len, dest);
     }
 }
 
-STATIC void mp_spiflash_write_cmd(mp_spiflash_t *self, uint8_t cmd) {
-    mp_spiflash_write_cmd_data(self, cmd, 0, 0);
+STATIC int mp_spiflash_write_cmd(mp_spiflash_t *self, uint8_t cmd) {
+    return mp_spiflash_write_cmd_data(self, cmd, 0, 0);
 }
 
-STATIC void mp_spiflash_write_cmd_addr(mp_spiflash_t *self, uint8_t cmd, uint32_t addr) {
-    mp_spiflash_write_cmd_addr_data(self, cmd, addr, 0, NULL);
+STATIC int mp_spiflash_write_cmd_addr(mp_spiflash_t *self, uint8_t cmd, uint32_t addr) {
+    return mp_spiflash_write_cmd_addr_data(self, cmd, addr, 0, NULL);
 }
 
 STATIC int mp_spiflash_wait_sr(mp_spiflash_t *self, uint8_t mask, uint8_t val, uint32_t timeout) {
     uint8_t sr;
     do {
-        sr = mp_spiflash_read_cmd(self, CMD_RDSR, 1);
+        uint32_t status;
+        int ret = mp_spiflash_read_cmd(self, CMD_RDSR, 1, &status);
+        if (ret != 0) {
+            return ret;
+        }
+        sr = status;
         if ((sr & mask) == val) {
             return 0; // success
         }
@@ -146,11 +160,11 @@ STATIC int mp_spiflash_wait_wip0(mp_spiflash_t *self) {
     return mp_spiflash_wait_sr(self, 1, 0, WAIT_SR_TIMEOUT);
 }
 
-static inline void mp_spiflash_deepsleep_internal(mp_spiflash_t *self, int value) {
-    mp_spiflash_write_cmd(self, value ? 0xb9 : 0xab); // sleep/wake
+static inline int mp_spiflash_deepsleep_internal(mp_spiflash_t *self, int value) {
+    return mp_spiflash_write_cmd(self, value ? 0xb9 : 0xab); // sleep/wake
 }
 
-void mp_spiflash_init(mp_spiflash_t *self) {
+int mp_spiflash_init(mp_spiflash_t *self) {
     self->flags = 0;
 
     if (self->config->bus_kind == MP_SPIFLASH_BUS_SPI) {
@@ -158,35 +172,53 @@ void mp_spiflash_init(mp_spiflash_t *self) {
         mp_hal_pin_output(self->config->bus.u_spi.cs);
         self->config->bus.u_spi.proto->ioctl(self->config->bus.u_spi.data, MP_SPI_IOCTL_INIT);
     } else {
-        self->config->bus.u_qspi.proto->ioctl(self->config->bus.u_qspi.data, MP_QSPI_IOCTL_INIT);
-    }
-
-    mp_spiflash_acquire_bus(self);
-
-    // Ensure SPI flash is out of sleep mode
-    mp_spiflash_deepsleep_internal(self, 0);
-
-    #if defined(CHECK_DEVID)
-    // Validate device id
-    uint32_t devid = mp_spiflash_read_cmd(self, CMD_RD_DEVID, 3);
-    if (devid != CHECK_DEVID) {
-        return 0;
-    }
-    #endif
-
-    if (self->config->bus_kind == MP_SPIFLASH_BUS_QSPI) {
-        // Set QE bit
-        uint32_t data = (mp_spiflash_read_cmd(self, CMD_RDSR, 1) & 0xff)
-            | (mp_spiflash_read_cmd(self, CMD_RDCR, 1) & 0xff) << 8;
-        if (!(data & (QSPI_QE_MASK << 8))) {
-            data |= QSPI_QE_MASK << 8;
-            mp_spiflash_write_cmd(self, CMD_WREN);
-            mp_spiflash_write_cmd_data(self, CMD_WRSR, 2, data);
-            mp_spiflash_wait_wip0(self);
+        int ret = self->config->bus.u_qspi.proto->ioctl(self->config->bus.u_qspi.data, MP_QSPI_IOCTL_INIT);
+        if (ret != 0) {
+            return ret;
         }
     }
 
-    mp_spiflash_release_bus(self);
+    int ret = mp_spiflash_acquire_bus(self);
+    if (ret != 0) {
+        return ret;
+    }
+
+    // Ensure SPI flash is out of sleep mode
+    ret = mp_spiflash_deepsleep_internal(self, 0);
+
+    #if defined(CHECK_DEVID)
+    // Validate device id
+    uint32_t devid;
+    if (ret == 0) {
+        ret = mp_spiflash_read_cmd(self, CMD_RD_DEVID, 3, &devid);
+        if (ret == 0 && devid != CHECK_DEVID) {
+            ret = -MP_EIO;
+        }
+    }
+    #endif
+
+    if (ret == 0 && self->config->bus_kind == MP_SPIFLASH_BUS_QSPI) {
+        // Set QE bit
+        uint32_t status = 0, config = 0;
+        ret = mp_spiflash_read_cmd(self, CMD_RDSR, 1, &status);
+        if (ret == 0) {
+            ret = mp_spiflash_read_cmd(self, CMD_RDCR, 1, &config);
+        }
+        uint32_t data = (status & 0xff) | ((config & 0xff) << 8);
+        if (ret == 0 && !(data & (QSPI_QE_MASK << 8))) {
+            data |= QSPI_QE_MASK << 8;
+            ret = mp_spiflash_write_cmd(self, CMD_WREN);
+            if (ret == 0) {
+                ret = mp_spiflash_write_cmd_data(self, CMD_WRSR, 2, data);
+            }
+            if (ret == 0) {
+                ret = mp_spiflash_wait_wip0(self);
+            }
+        }
+    }
+
+    int release_ret = mp_spiflash_release_bus(self);
+    return ret != 0 ? ret : release_ret;
 }
 
 void mp_spiflash_deepsleep(mp_spiflash_t *self, int value) {
@@ -201,16 +233,22 @@ void mp_spiflash_deepsleep(mp_spiflash_t *self, int value) {
 
 STATIC int mp_spiflash_erase_block_internal(mp_spiflash_t *self, uint32_t addr) {
     // enable writes
-    mp_spiflash_write_cmd(self, CMD_WREN);
+    int ret = mp_spiflash_write_cmd(self, CMD_WREN);
+    if (ret != 0) {
+        return ret;
+    }
 
     // wait WEL=1
-    int ret = mp_spiflash_wait_wel1(self);
+    ret = mp_spiflash_wait_wel1(self);
     if (ret != 0) {
         return ret;
     }
 
     // erase the sector
-    mp_spiflash_write_cmd_addr(self, CMD_SEC_ERASE, addr);
+    ret = mp_spiflash_write_cmd_addr(self, CMD_SEC_ERASE, addr);
+    if (ret != 0) {
+        return ret;
+    }
 
     // wait WIP=0
     return mp_spiflash_wait_wip0(self);
@@ -218,16 +256,22 @@ STATIC int mp_spiflash_erase_block_internal(mp_spiflash_t *self, uint32_t addr) 
 
 STATIC int mp_spiflash_write_page(mp_spiflash_t *self, uint32_t addr, size_t len, const uint8_t *src) {
     // enable writes
-    mp_spiflash_write_cmd(self, CMD_WREN);
+    int ret = mp_spiflash_write_cmd(self, CMD_WREN);
+    if (ret != 0) {
+        return ret;
+    }
 
     // wait WEL=1
-    int ret = mp_spiflash_wait_wel1(self);
+    ret = mp_spiflash_wait_wel1(self);
     if (ret != 0) {
         return ret;
     }
 
     // write the page
-    mp_spiflash_write_cmd_addr_data(self, CMD_WRITE, addr, len, src);
+    ret = mp_spiflash_write_cmd_addr_data(self, CMD_WRITE, addr, len, src);
+    if (ret != 0) {
+        return ret;
+    }
 
     // wait WIP=0
     return mp_spiflash_wait_wip0(self);
@@ -237,24 +281,36 @@ STATIC int mp_spiflash_write_page(mp_spiflash_t *self, uint32_t addr, size_t len
 // Interface functions that go direct to the SPI flash device
 
 int mp_spiflash_erase_block(mp_spiflash_t *self, uint32_t addr) {
-    mp_spiflash_acquire_bus(self);
-    int ret = mp_spiflash_erase_block_internal(self, addr);
-    mp_spiflash_release_bus(self);
+    int ret = mp_spiflash_acquire_bus(self);
+    if (ret != 0) {
+        return ret;
+    }
+    ret = mp_spiflash_erase_block_internal(self, addr);
+    int release_ret = mp_spiflash_release_bus(self);
+    if (ret == 0) {
+        ret = release_ret;
+    }
     return ret;
 }
 
-void mp_spiflash_read(mp_spiflash_t *self, uint32_t addr, size_t len, uint8_t *dest) {
+int mp_spiflash_read(mp_spiflash_t *self, uint32_t addr, size_t len, uint8_t *dest) {
     if (len == 0) {
-        return;
+        return 0;
     }
-    mp_spiflash_acquire_bus(self);
-    mp_spiflash_read_data(self, addr, len, dest);
-    mp_spiflash_release_bus(self);
+    int ret = mp_spiflash_acquire_bus(self);
+    if (ret != 0) {
+        return ret;
+    }
+    ret = mp_spiflash_read_data(self, addr, len, dest);
+    int release_ret = mp_spiflash_release_bus(self);
+    return ret != 0 ? ret : release_ret;
 }
 
 int mp_spiflash_write(mp_spiflash_t *self, uint32_t addr, size_t len, const uint8_t *src) {
-    mp_spiflash_acquire_bus(self);
-    int ret = 0;
+    int ret = mp_spiflash_acquire_bus(self);
+    if (ret != 0) {
+        return ret;
+    }
     uint32_t offset = addr & (PAGE_SIZE - 1);
     while (len) {
         size_t rest = PAGE_SIZE - offset;
@@ -270,18 +326,24 @@ int mp_spiflash_write(mp_spiflash_t *self, uint32_t addr, size_t len, const uint
         src += rest;
         offset = 0;
     }
-    mp_spiflash_release_bus(self);
+    int release_ret = mp_spiflash_release_bus(self);
+    if (ret == 0) {
+        ret = release_ret;
+    }
     return ret;
 }
 
 /******************************************************************************/
 // Interface functions that use the cache
 
-void mp_spiflash_cached_read(mp_spiflash_t *self, uint32_t addr, size_t len, uint8_t *dest) {
+int mp_spiflash_cached_read(mp_spiflash_t *self, uint32_t addr, size_t len, uint8_t *dest) {
     if (len == 0) {
-        return;
+        return 0;
     }
-    mp_spiflash_acquire_bus(self);
+    int ret = mp_spiflash_acquire_bus(self);
+    if (ret != 0) {
+        return ret;
+    }
     mp_spiflash_cache_t *cache = self->config->cache;
     if (cache->user == self && cache->block != 0xffffffff) {
         uint32_t bis = addr / SECTOR_SIZE;
@@ -292,7 +354,11 @@ void mp_spiflash_cached_read(mp_spiflash_t *self, uint32_t addr, size_t len, uin
             if (bis < cache->block) {
                 // Read direct from flash for first part
                 rest = cache->block * SECTOR_SIZE - addr;
-                mp_spiflash_read_data(self, addr, rest, dest);
+                ret = mp_spiflash_read_data(self, addr, rest, dest);
+                if (ret != 0) {
+                    mp_spiflash_release_bus(self);
+                    return ret;
+                }
                 len -= rest;
                 dest += rest;
                 addr += rest;
@@ -305,49 +371,53 @@ void mp_spiflash_cached_read(mp_spiflash_t *self, uint32_t addr, size_t len, uin
             memcpy(dest, &cache->buf[offset], rest);
             len -= rest;
             if (len == 0) {
-                mp_spiflash_release_bus(self);
-                return;
+                return mp_spiflash_release_bus(self);
             }
             dest += rest;
             addr += rest;
         }
     }
     // Read rest direct from flash
-    mp_spiflash_read_data(self, addr, len, dest);
-    mp_spiflash_release_bus(self);
+    ret = mp_spiflash_read_data(self, addr, len, dest);
+    int release_ret = mp_spiflash_release_bus(self);
+    return ret != 0 ? ret : release_ret;
 }
 
-STATIC void mp_spiflash_cache_flush_internal(mp_spiflash_t *self) {
+STATIC int mp_spiflash_cache_flush_internal(mp_spiflash_t *self) {
     #if USE_WR_DELAY
     if (!(self->flags & 1)) {
-        return;
+        return 0;
     }
-
-    self->flags &= ~1;
 
     mp_spiflash_cache_t *cache = self->config->cache;
 
     // Erase sector
     int ret = mp_spiflash_erase_block_internal(self, cache->block * SECTOR_SIZE);
     if (ret != 0) {
-        return;
+        return ret;
     }
 
     // Write
     for (int i = 0; i < 16; i += 1) {
         uint32_t addr = cache->block * SECTOR_SIZE + i * PAGE_SIZE;
-        int ret = mp_spiflash_write_page(self, addr, PAGE_SIZE, cache->buf + i * PAGE_SIZE);
+        ret = mp_spiflash_write_page(self, addr, PAGE_SIZE, cache->buf + i * PAGE_SIZE);
         if (ret != 0) {
-            return;
+            return ret;
         }
     }
+    self->flags &= ~1;
     #endif
+    return 0;
 }
 
-void mp_spiflash_cache_flush(mp_spiflash_t *self) {
-    mp_spiflash_acquire_bus(self);
-    mp_spiflash_cache_flush_internal(self);
-    mp_spiflash_release_bus(self);
+int mp_spiflash_cache_flush(mp_spiflash_t *self) {
+    int ret = mp_spiflash_acquire_bus(self);
+    if (ret != 0) {
+        return ret;
+    }
+    ret = mp_spiflash_cache_flush_internal(self);
+    int release_ret = mp_spiflash_release_bus(self);
+    return ret != 0 ? ret : release_ret;
 }
 
 STATIC int mp_spiflash_cached_write_part(mp_spiflash_t *self, uint32_t addr, size_t len, const uint8_t *src) {
@@ -367,7 +437,10 @@ STATIC int mp_spiflash_cached_write_part(mp_spiflash_t *self, uint32_t addr, siz
     // Acquire the sector buffer
     if (cache->user != self) {
         if (cache->user != NULL) {
-            mp_spiflash_cache_flush(cache->user);
+            int ret = mp_spiflash_cache_flush(cache->user);
+            if (ret != 0) {
+                return ret;
+            }
         }
         cache->user = self;
         cache->block = 0xffffffff;
@@ -377,10 +450,19 @@ STATIC int mp_spiflash_cached_write_part(mp_spiflash_t *self, uint32_t addr, siz
         // Read sector
         #if USE_WR_DELAY
         if (cache->block != 0xffffffff) {
-            mp_spiflash_cache_flush_internal(self);
+            int ret = mp_spiflash_cache_flush_internal(self);
+            if (ret != 0) {
+                return ret;
+            }
         }
         #endif
-        mp_spiflash_read_data(self, addr, SECTOR_SIZE, cache->buf);
+        // A failed read can overwrite part of the buffer. Its old contents
+        // remain authoritative only until a replacement read starts.
+        cache->block = 0xffffffff;
+        int ret = mp_spiflash_read_data(self, addr, SECTOR_SIZE, cache->buf);
+        if (ret != 0) {
+            return ret;
+        }
     }
 
     #if USE_WR_DELAY
@@ -430,10 +512,16 @@ STATIC int mp_spiflash_cached_write_part(mp_spiflash_t *self, uint32_t addr, siz
 }
 
 int mp_spiflash_cached_write(mp_spiflash_t *self, uint32_t addr, size_t len, const uint8_t *src) {
+    if (len == 0) {
+        return 0;
+    }
     uint32_t bis = addr / SECTOR_SIZE;
     uint32_t bie = (addr + len - 1) / SECTOR_SIZE;
 
-    mp_spiflash_acquire_bus(self);
+    int ret = mp_spiflash_acquire_bus(self);
+    if (ret != 0) {
+        return ret;
+    }
 
     mp_spiflash_cache_t *cache = self->config->cache;
     if (cache->user == self && bis <= cache->block && bie >= cache->block) {
@@ -464,7 +552,7 @@ int mp_spiflash_cached_write(mp_spiflash_t *self, uint32_t addr, size_t len, con
             if (rest == 0) {
                 rest = SECTOR_SIZE;
             }
-            int ret = mp_spiflash_cached_write_part(self, addr, rest, src);
+            ret = mp_spiflash_cached_write_part(self, addr, rest, src);
             if (ret != 0) {
                 mp_spiflash_release_bus(self);
                 return ret;
@@ -485,7 +573,7 @@ int mp_spiflash_cached_write(mp_spiflash_t *self, uint32_t addr, size_t len, con
         if (rest > len) {
             rest = len;
         }
-        int ret = mp_spiflash_cached_write_part(self, addr, rest, src);
+        ret = mp_spiflash_cached_write_part(self, addr, rest, src);
         if (ret != 0) {
             mp_spiflash_release_bus(self);
             return ret;
@@ -496,6 +584,6 @@ int mp_spiflash_cached_write(mp_spiflash_t *self, uint32_t addr, size_t len, con
         offset = 0;
     }
 
-    mp_spiflash_release_bus(self);
-    return 0;
+    int release_ret = mp_spiflash_release_bus(self);
+    return release_ret;
 }

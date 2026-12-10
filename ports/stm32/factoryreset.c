@@ -32,8 +32,41 @@
 #include "storage.h"
 #include "factoryreset.h"
 
+#if MICROPY_HW_F469_SPECTER_FACTORY_RESET
+#include "flash.h"
+#include "py/mphal.h"
+#endif
+
 #if MICROPY_HW_ENABLE_STORAGE
 
+#if MICROPY_HW_F469_SPECTER_FACTORY_RESET
+static const char fresh_boot_py[] =
+"# boot.py -- run on boot-up\r\n"
+"print('boot.py: starting')\r\n"
+"print('boot.py: done')\r\n"
+;
+
+static const char fresh_main_py[] =
+"# main.py -- run Specter DIY firmware\r\n"
+"import pyb\r\n"
+"pyb.LED(1).on()\r\n"
+"try:\r\n"
+"    from main import main\r\n"
+"    main()\r\n"
+"except Exception as e:\r\n"
+"    pyb.LED(3).on()\r\n"
+"    import udisplay\r\n"
+"    udisplay.init()\r\n"
+"    import lvgl as lv\r\n"
+"    th = lv.theme_material_init(210, lv.font_roboto_22)\r\n"
+"    lv.theme_set_current(th)\r\n"
+"    scr = lv.scr_act()\r\n"
+"    lbl = lv.label(scr)\r\n"
+"    lbl.set_text('ERR: ' + str(e)[:200])\r\n"
+"    for i in range(1000):\r\n"
+"        udisplay.update(30)\r\n"
+;
+#else
 static const char fresh_boot_py[] =
 "# boot.py -- run on boot-up\r\n"
 "# can run arbitrary Python, but best to keep it minimal\r\n"
@@ -51,6 +84,7 @@ static const char fresh_boot_py[] =
 static const char fresh_main_py[] =
 "# main.py -- put your code here!\r\n"
 ;
+#endif
 
 #if MICROPY_HW_ENABLE_USB
 static const char fresh_pybcdc_inf[] =
@@ -87,6 +121,173 @@ static const factory_file_t factory_files[] = {
     {"README.txt", sizeof(fresh_readme_txt) - 1, fresh_readme_txt},
     #endif
 };
+
+#if MICROPY_HW_F469_SPECTER_FACTORY_RESET
+
+MP_WEAK int factory_reset_make_files(FATFS *fatfs) {
+    for (size_t i = 0; i < MP_ARRAY_SIZE(factory_files); ++i) {
+        const factory_file_t *f = &factory_files[i];
+        FIL fp;
+        if (f_open(fatfs, &fp, f->name, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) {
+            return -MP_EIO;
+        }
+        UINT n = 0;
+        FRESULT write_result = f_write(&fp, f->data, f->len, &n);
+        FRESULT close_result = f_close(&fp);
+        if (write_result != FR_OK || n != f->len || close_result != FR_OK) {
+            return -MP_EIO;
+        }
+    }
+    return 0;
+}
+
+MP_WEAK int factory_reset_create_filesystem(uint part_num, const TCHAR *label) {
+    led_state(PYB_LED_GREEN, 1);
+    uint32_t start_tick = HAL_GetTick();
+
+    fs_user_mount_t vfs = {0};
+    pyb_flash_init_vfs(&vfs, part_num);
+    uint8_t working_buf[FF_MAX_SS];
+    int ret = 0;
+    if (f_mkfs(&vfs.fatfs, FM_FAT, 0, working_buf, sizeof(working_buf)) != FR_OK) {
+        ret = -MP_ENODEV;
+    } else if (f_setlabel(&vfs.fatfs, label) != FR_OK ||
+        factory_reset_make_files(&vfs.fatfs) != 0 || storage_flush() != 0) {
+        ret = -MP_EIO;
+    }
+    if (ret != 0) {
+        mp_printf(&mp_plat_print, "MPY: can't create flash filesystem\n");
+    }
+
+    systick_wait_at_least(start_tick, 200);
+    led_state(PYB_LED_GREEN, 0);
+    return ret;
+}
+
+extern const uint32_t _specter_wipe_start;
+#define WIPE_SECTOR_SIZE (128 * 1024)
+#define WIPE_CHUNK_BLOCKS (8)
+#define WIPE_RECORD ((volatile const uint32_t *)&_specter_wipe_start)
+
+static bool wipe_completed;
+
+bool specter_take_completed_wipe(void) {
+    bool completed = wipe_completed;
+    wipe_completed = false;
+    return completed;
+}
+
+bool specter_wipe_pending(void) {
+    // Any partially programmed word is treated as pending after a power cut.
+    return WIPE_RECORD[0] != UINT32_MAX || WIPE_RECORD[1] != UINT32_MAX;
+}
+
+static void specter_hold_power(void) {
+    mp_hal_pin_output(pin_B15);
+    mp_hal_pin_write(pin_B15, 1);
+}
+
+NORETURN void specter_storage_halt(void) {
+    specter_hold_power();
+    led_state(PYB_LED_GREEN, 0);
+    led_state(4, 0);
+    led_state(3, 1); // red: storage failure, power-cycle to retry
+    __disable_irq();
+    for (;;) {
+        __WFI();
+    }
+}
+
+NORETURN void specter_wipe_request(void) {
+    specter_hold_power();
+    const uint32_t pending = 0;
+    uintptr_t address = (uintptr_t)&WIPE_RECORD[MICROPY_HW_F469DISC_DISABLE_QSPI];
+    if (WIPE_RECORD[!MICROPY_HW_F469DISC_DISABLE_QSPI] != UINT32_MAX ||
+        flash_write(address, &pending, 1) != 0) {
+        specter_storage_halt();
+    }
+    // Read the programmed word after invalidating the flash data cache.
+    if (FLASH->ACR & FLASH_ACR_DCEN) {
+        __HAL_FLASH_DATA_CACHE_DISABLE();
+        __HAL_FLASH_DATA_CACHE_RESET();
+        __HAL_FLASH_DATA_CACHE_ENABLE();
+    }
+    if (WIPE_RECORD[MICROPY_HW_F469DISC_DISABLE_QSPI] != pending) {
+        specter_storage_halt();
+    }
+    NVIC_SystemReset();
+    for (;;) {
+    }
+}
+
+int specter_wipe_recover(void) {
+    specter_hold_power();
+    led_state(4, 1); // blue: wipe in progress
+
+    // Require the same storage policy that recorded the wipe. Switching policy
+    // must not skip the physical QSPI or erase legacy data in fallback mode.
+    if (WIPE_RECORD[!MICROPY_HW_F469DISC_DISABLE_QSPI] != UINT32_MAX ||
+        WIPE_RECORD[MICROPY_HW_F469DISC_DISABLE_QSPI] != 0 ||
+        storage_init() != 0) {
+        return -MP_EIO;
+    }
+
+    uint32_t end = storage_get_block_count();
+    uint32_t expected_end = FLASH_PART1_START_BLOCK + 192; // F469 internal FS
+    #if defined(MICROPY_HW_BDEV2_IOCTL)
+    if (FLASH_PART2_START_BLOCK != expected_end) {
+        return -MP_EIO;
+    }
+    expected_end += MICROPY_HW_SPIFLASH_SIZE_BITS / 8 / FLASH_BLOCK_SIZE;
+    #endif
+    if (end != expected_end) {
+        return -MP_EIO;
+    }
+
+    // Overwrite from the block driver before mounting either filesystem.
+    // Read back the entire range after all writes; subsequent writes to a
+    // different block in the same sector can rewrite previously checked data.
+    static const uint8_t zeros[WIPE_CHUNK_BLOCKS * FLASH_BLOCK_SIZE];
+    for (uint32_t block = FLASH_PART1_START_BLOCK; block < end; block += WIPE_CHUNK_BLOCKS) {
+        uint32_t count = MIN(end - block, WIPE_CHUNK_BLOCKS);
+        if (storage_write_blocks(zeros, block, count) != 0) {
+            return -MP_EIO;
+        }
+    }
+    if (storage_flush() != 0) {
+        return -MP_EIO;
+    }
+    uint8_t actual[sizeof(zeros)];
+    for (uint32_t block = FLASH_PART1_START_BLOCK; block < end; block += WIPE_CHUNK_BLOCKS) {
+        uint32_t count = MIN(end - block, WIPE_CHUNK_BLOCKS);
+        if (storage_read_blocks_persistent(actual, block, count) != 0 ||
+            memcmp(actual, zeros, count * FLASH_BLOCK_SIZE) != 0) {
+            return -MP_EIO;
+        }
+    }
+    if (factory_reset_create_filesystem(1, MICROPY_HW_FLASH_FS_LABEL) != 0) {
+        return -MP_EIO;
+    }
+    #if defined(MICROPY_HW_BDEV2_IOCTL)
+    if (factory_reset_create_filesystem(2, MICROPY_HW_FLASH_FS2_LABEL) != 0) {
+        return -MP_EIO;
+    }
+    #endif
+    return 0;
+}
+
+int specter_wipe_finish(void) {
+    // Clear the record only after overwrite, readback, format and mount
+    // succeeded. A torn erase leaves the device in recovery.
+    if (flash_erase((uintptr_t)WIPE_RECORD, WIPE_SECTOR_SIZE / sizeof(uint32_t)) != 0 ||
+        specter_wipe_pending()) {
+        return -MP_EIO;
+    }
+    led_state(4, 0);
+    wipe_completed = true;
+    return 0;
+}
+#else // Generic STM32 factory reset
 
 MP_WEAK void factory_reset_make_files(FATFS *fatfs) {
     for (int i = 0; i < MP_ARRAY_SIZE(factory_files); ++i) {
@@ -127,5 +328,7 @@ MP_WEAK int factory_reset_create_filesystem(uint part_num, const TCHAR* label) {
 
     return 0; // success
 }
+
+#endif // MICROPY_HW_F469_SPECTER_FACTORY_RESET
 
 #endif // MICROPY_HW_ENABLE_STORAGE

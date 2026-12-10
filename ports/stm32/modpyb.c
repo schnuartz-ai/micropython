@@ -45,6 +45,7 @@
 #include "can.h"
 #include "adc.h"
 #include "storage.h"
+#include "factoryreset.h"
 #include "sdcard.h"
 #include "accel.h"
 #include "servo.h"
@@ -130,8 +131,27 @@ STATIC mp_obj_t pyb_country(size_t n_args, const mp_obj_t *args) {
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(pyb_country_obj, 0, 1, pyb_country);
 
+#if MICROPY_HW_F469_SPECTER_FACTORY_RESET
+STATIC mp_obj_t pyb_specter_wipe(void) {
+    specter_wipe_request();
+}
+STATIC MP_DEFINE_CONST_FUN_OBJ_0(pyb_specter_wipe_obj, pyb_specter_wipe);
+
+STATIC mp_obj_t pyb_specter_take_completed_wipe(void) {
+    return mp_obj_new_bool(specter_take_completed_wipe());
+}
+STATIC MP_DEFINE_CONST_FUN_OBJ_0(pyb_specter_take_completed_wipe_obj, pyb_specter_take_completed_wipe);
+#endif
+
 STATIC const mp_rom_map_elem_t pyb_module_globals_table[] = {
+    #if MICROPY_HW_F469_SPECTER_FACTORY_RESET
+    { MP_ROM_QSTR(MP_QSTR_specter_wipe), MP_ROM_PTR(&pyb_specter_wipe_obj) },
+    { MP_ROM_QSTR(MP_QSTR_specter_take_completed_wipe), MP_ROM_PTR(&pyb_specter_take_completed_wipe_obj) },
+    #endif
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_pyb) },
+#ifdef MICROPY_HW_F469DISC_DISABLE_QSPI
+    { MP_ROM_QSTR(MP_QSTR_f469_qspi_disabled), MP_ROM_INT(MICROPY_HW_F469DISC_DISABLE_QSPI) },
+#endif
 
     { MP_ROM_QSTR(MP_QSTR_fault_debug), MP_ROM_PTR(&pyb_fault_debug_obj) },
 
