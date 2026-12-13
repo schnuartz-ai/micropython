@@ -127,7 +127,7 @@ DRESULT disk_ioctl (
     // Second part: convert the result for return
     switch (cmd) {
         case CTRL_SYNC:
-            return RES_OK;
+            return ret != mp_const_none && mp_obj_get_int(ret) != 0 ? RES_ERROR : RES_OK;
 
         case GET_SECTOR_COUNT: {
             *((DWORD*)buff) = mp_obj_get_int(ret);

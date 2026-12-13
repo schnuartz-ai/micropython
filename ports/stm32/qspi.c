@@ -35,6 +35,27 @@
 #if defined(MICROPY_HW_QSPIFLASH_SIZE_BITS_LOG2)
 
 #define QSPI_MAP_ADDR (0x90000000)
+#define QSPI_TRANSFER_TIMEOUT_LOOPS (10000000)
+
+STATIC bool qspi_wait_flag(uint32_t flag, bool set) {
+    volatile uint32_t timeout = QSPI_TRANSFER_TIMEOUT_LOOPS;
+    while (((QUADSPI->SR & flag) != 0) != set) {
+        if (timeout-- == 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+STATIC bool qspi_wait_rx_data(void) {
+    volatile uint32_t timeout = QSPI_TRANSFER_TIMEOUT_LOOPS;
+    while (((QUADSPI->SR >> QUADSPI_SR_FLEVEL_Pos) & 0x3f) == 0) {
+        if (timeout-- == 0) {
+            return false;
+        }
+    }
+    return true;
+}
 
 #ifndef MICROPY_HW_QSPI_PRESCALER
 #define MICROPY_HW_QSPI_PRESCALER       3  // F_CLK = F_AHB/3 (72MHz when CPU is 216MHz)
@@ -149,19 +170,38 @@ STATIC int qspi_ioctl(void *self_in, uint32_t cmd) {
             // Abort any ongoing transfer if peripheral is busy
             if (QUADSPI->SR & QUADSPI_SR_BUSY) {
                 QUADSPI->CR |= QUADSPI_CR_ABORT;
+                volatile uint32_t timeout = QSPI_TRANSFER_TIMEOUT_LOOPS;
                 while (QUADSPI->CR & QUADSPI_CR_ABORT) {
+                    if (timeout-- == 0) {
+                        return -MP_ETIMEDOUT;
+                    }
+                }
+                if (!qspi_wait_flag(QUADSPI_SR_BUSY, false)) {
+                    return -MP_ETIMEDOUT;
                 }
             }
             break;
         case MP_QSPI_IOCTL_BUS_RELEASE:
             // Switch to memory-map mode when bus is idle
+            if (QUADSPI->SR & QUADSPI_SR_BUSY) {
+                QUADSPI->CR |= QUADSPI_CR_ABORT;
+                volatile uint32_t timeout = QSPI_TRANSFER_TIMEOUT_LOOPS;
+                while (QUADSPI->CR & QUADSPI_CR_ABORT) {
+                    if (timeout-- == 0) {
+                        return -MP_ETIMEDOUT;
+                    }
+                }
+                if (!qspi_wait_flag(QUADSPI_SR_BUSY, false)) {
+                    return -MP_ETIMEDOUT;
+                }
+            }
             qspi_memory_map();
             break;
     }
     return 0; // success
 }
 
-STATIC void qspi_write_cmd_data(void *self_in, uint8_t cmd, size_t len, uint32_t data) {
+STATIC int qspi_write_cmd_data(void *self_in, uint8_t cmd, size_t len, uint32_t data) {
     (void)self_in;
 
     QUADSPI->FCR = QUADSPI_FCR_CTCF; // clear TC flag
@@ -198,13 +238,16 @@ STATIC void qspi_write_cmd_data(void *self_in, uint8_t cmd, size_t len, uint32_t
     }
 
     // Wait for write to finish
-    while (!(QUADSPI->SR & QUADSPI_SR_TCF)) {
+    if (!qspi_wait_flag(QUADSPI_SR_TCF, true)) {
+        QUADSPI->FCR = QUADSPI_FCR_CTCF;
+        return -MP_ETIMEDOUT;
     }
 
     QUADSPI->FCR = QUADSPI_FCR_CTCF; // clear TC flag
+    return 0;
 }
 
-STATIC void qspi_write_cmd_addr_data(void *self_in, uint8_t cmd, uint32_t addr, size_t len, const uint8_t *src) {
+STATIC int qspi_write_cmd_addr_data(void *self_in, uint8_t cmd, uint32_t addr, size_t len, const uint8_t *src) {
     (void)self_in;
 
     QUADSPI->FCR = QUADSPI_FCR_CTCF; // clear TC flag
@@ -244,7 +287,9 @@ STATIC void qspi_write_cmd_addr_data(void *self_in, uint8_t cmd, uint32_t addr, 
 
         // Write out the data 1 byte at a time
         while (len) {
-            while (!(QUADSPI->SR & QUADSPI_SR_FTF)) {
+            if (!qspi_wait_flag(QUADSPI_SR_FTF, true)) {
+                QUADSPI->FCR = QUADSPI_FCR_CTCF;
+                return -MP_ETIMEDOUT;
             }
             *(volatile uint8_t*)&QUADSPI->DR = *src++;
             --len;
@@ -252,13 +297,16 @@ STATIC void qspi_write_cmd_addr_data(void *self_in, uint8_t cmd, uint32_t addr, 
     }
 
     // Wait for write to finish
-    while (!(QUADSPI->SR & QUADSPI_SR_TCF)) {
+    if (!qspi_wait_flag(QUADSPI_SR_TCF, true)) {
+        QUADSPI->FCR = QUADSPI_FCR_CTCF;
+        return -MP_ETIMEDOUT;
     }
 
     QUADSPI->FCR = QUADSPI_FCR_CTCF; // clear TC flag
+    return 0;
 }
 
-STATIC uint32_t qspi_read_cmd(void *self_in, uint8_t cmd, size_t len) {
+STATIC int qspi_read_cmd(void *self_in, uint8_t cmd, size_t len, uint32_t *value) {
     (void)self_in;
 
     QUADSPI->FCR = QUADSPI_FCR_CTCF; // clear TC flag
@@ -278,16 +326,19 @@ STATIC uint32_t qspi_read_cmd(void *self_in, uint8_t cmd, size_t len) {
         ;
 
     // Wait for read to finish
-    while (!(QUADSPI->SR & QUADSPI_SR_TCF)) {
+    if (!qspi_wait_flag(QUADSPI_SR_TCF, true)) {
+        QUADSPI->FCR = QUADSPI_FCR_CTCF;
+        return -MP_ETIMEDOUT;
     }
 
     QUADSPI->FCR = QUADSPI_FCR_CTCF; // clear TC flag
 
     // Read result
-    return QUADSPI->DR;
+    *value = QUADSPI->DR;
+    return 0;
 }
 
-STATIC void qspi_read_cmd_qaddr_qdata(void *self_in, uint8_t cmd, uint32_t addr, size_t len, uint8_t *dest) {
+STATIC int qspi_read_cmd_qaddr_qdata(void *self_in, uint8_t cmd, uint32_t addr, size_t len, uint8_t *dest) {
     (void)self_in;
     QUADSPI->FCR = QUADSPI_FCR_CTCF; // clear TC flag
 
@@ -313,7 +364,9 @@ STATIC void qspi_read_cmd_qaddr_qdata(void *self_in, uint8_t cmd, uint32_t addr,
     // Read in the data 4 bytes at a time if dest is aligned
     if (((uintptr_t)dest & 3) == 0) {
         while (len >= 4) {
-            while (!(QUADSPI->SR & QUADSPI_SR_FTF)) {
+            if (!qspi_wait_flag(QUADSPI_SR_FTF, true)) {
+                QUADSPI->FCR = QUADSPI_FCR_CTCF;
+                return -MP_ETIMEDOUT;
             }
             *(uint32_t*)dest = QUADSPI->DR;
             dest += 4;
@@ -323,13 +376,20 @@ STATIC void qspi_read_cmd_qaddr_qdata(void *self_in, uint8_t cmd, uint32_t addr,
 
     // Read in remaining data 1 byte at a time
     while (len) {
-        while (!((QUADSPI->SR >> QUADSPI_SR_FLEVEL_Pos) & 0x3f)) {
+        if (!qspi_wait_rx_data()) {
+            QUADSPI->FCR = QUADSPI_FCR_CTCF;
+            return -MP_ETIMEDOUT;
         }
         *dest++ = *(volatile uint8_t*)&QUADSPI->DR;
         --len;
     }
 
-    QUADSPI->FCR = QUADSPI_FCR_CTCF; // clear TC flag
+    if (!qspi_wait_flag(QUADSPI_SR_TCF, true)) {
+        QUADSPI->FCR = QUADSPI_FCR_CTCF;
+        return -MP_ETIMEDOUT;
+    }
+    QUADSPI->FCR = QUADSPI_FCR_CTCF;
+    return 0;
 }
 
 const mp_qspi_proto_t qspi_proto = {

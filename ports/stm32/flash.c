@@ -26,6 +26,7 @@
 
 #include "py/mpconfig.h"
 #include "py/misc.h"
+#include "py/mperrno.h"
 #include "flash.h"
 
 typedef struct {
@@ -162,14 +163,16 @@ uint32_t flash_get_sector_info(uint32_t addr, uint32_t *start_addr, uint32_t *si
     return 0;
 }
 
-void flash_erase(uint32_t flash_dest, uint32_t num_word32) {
+int flash_erase(uint32_t flash_dest, uint32_t num_word32) {
     // check there is something to write
     if (num_word32 == 0) {
-        return;
+        return 0;
     }
 
     // unlock
-    HAL_FLASH_Unlock();
+    if (HAL_FLASH_Unlock() != HAL_OK) {
+        return -MP_EIO;
+    }
 
     FLASH_EraseInitTypeDef EraseInitStruct;
 
@@ -221,8 +224,9 @@ void flash_erase(uint32_t flash_dest, uint32_t num_word32) {
     if (HAL_FLASHEx_Erase(&EraseInitStruct, &SectorError) != HAL_OK) {
         // error occurred during sector erase
         HAL_FLASH_Lock(); // lock the flash
-        return;
+        return -MP_EIO;
     }
+    return HAL_FLASH_Lock() == HAL_OK ? 0 : -MP_EIO;
 }
 
 /*
@@ -254,16 +258,22 @@ void flash_erase_it(uint32_t flash_dest, uint32_t num_word32) {
 }
 */
 
-void flash_write(uint32_t flash_dest, const uint32_t *src, uint32_t num_word32) {
+int flash_write(uint32_t flash_dest, const uint32_t *src, uint32_t num_word32) {
+    if (num_word32 == 0) {
+        return 0;
+    }
+    if (HAL_FLASH_Unlock() != HAL_OK) {
+        return -MP_EIO;
+    }
+    int ret = 0;
     #if defined(STM32L4) || defined(STM32WB)
 
     // program the flash uint64 by uint64
     for (int i = 0; i < num_word32 / 2; i++) {
         uint64_t val = *(uint64_t*)src;
         if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, flash_dest, val) != HAL_OK) {
-            // error occurred during flash write
-            HAL_FLASH_Lock(); // lock the flash
-            return;
+            ret = -MP_EIO;
+            break;
         }
         flash_dest += 8;
         src += 2;
@@ -271,10 +281,8 @@ void flash_write(uint32_t flash_dest, const uint32_t *src, uint32_t num_word32) 
     if ((num_word32 & 0x01) == 1) {
         uint64_t val = *(uint64_t*)flash_dest;
         val = (val & 0xffffffff00000000uL) | (*src);
-        if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, flash_dest, val) != HAL_OK) {
-            // error occurred during flash write
-            HAL_FLASH_Lock(); // lock the flash
-            return;
+        if (ret == 0 && HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, flash_dest, val) != HAL_OK) {
+            ret = -MP_EIO;
         }
     }
 
@@ -283,9 +291,8 @@ void flash_write(uint32_t flash_dest, const uint32_t *src, uint32_t num_word32) 
     // program the flash 256 bits at a time
     for (int i = 0; i < num_word32 / 8; i++) {
         if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_FLASHWORD, flash_dest, (uint64_t)(uint32_t)src) != HAL_OK) {
-            // error occurred during flash write
-            HAL_FLASH_Lock(); // lock the flash
-            return;
+            ret = -MP_EIO;
+            break;
         }
         flash_dest += 32;
         src += 8;
@@ -296,9 +303,8 @@ void flash_write(uint32_t flash_dest, const uint32_t *src, uint32_t num_word32) 
     // program the flash word by word
     for (int i = 0; i < num_word32; i++) {
         if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_WORD, flash_dest, *src) != HAL_OK) {
-            // error occurred during flash write
-            HAL_FLASH_Lock(); // lock the flash
-            return;
+            ret = -MP_EIO;
+            break;
         }
         flash_dest += 4;
         src += 1;
@@ -307,7 +313,10 @@ void flash_write(uint32_t flash_dest, const uint32_t *src, uint32_t num_word32) 
     #endif
 
     // lock the flash
-    HAL_FLASH_Lock();
+    if (HAL_FLASH_Lock() != HAL_OK && ret == 0) {
+        ret = -MP_EIO;
+    }
+    return ret;
 }
 
 /*

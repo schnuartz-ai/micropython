@@ -255,11 +255,14 @@ MP_DEFINE_CONST_FUN_OBJ_0(machine_soft_reset_obj, machine_soft_reset);
 
 // Activate the bootloader without BOOT* pins.
 STATIC NORETURN mp_obj_t machine_bootloader(size_t n_args, const mp_obj_t *args) {
+    #if MICROPY_HW_ENABLE_STORAGE
+    int flush_ret = storage_flush();
+    if (flush_ret != 0) {
+        mp_raise_OSError(-flush_ret);
+    }
+    #endif
     #if MICROPY_HW_ENABLE_USB
     pyb_usb_dev_deinit();
-    #endif
-    #if MICROPY_HW_ENABLE_STORAGE
-    storage_flush();
     #endif
 
     __disable_irq();

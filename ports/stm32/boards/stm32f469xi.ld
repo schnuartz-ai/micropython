@@ -9,7 +9,7 @@ MEMORY
     FLASH_ISR (rx)  : ORIGIN = 0x08000000, LENGTH = 16K     /* Sector 0 */
     FLASH_RSV (r)   : ORIGIN = 0x08004000, LENGTH = 16K     /* Sector 1 (reserved) */
     FLASH_FS (r)    : ORIGIN = 0x08008000, LENGTH = 96K     /* Sectors 2, 3, 4 */
-    FLASH_TEXT (rx) : ORIGIN = 0x08020000, LENGTH = 1920K   /* Sectors 5 - 23 */
+    FLASH_TEXT (rx) : ORIGIN = 0x08020000, LENGTH = DEFINED(_specter_wipe_start) ? _specter_wipe_start - 0x08020000 : 1920K
     DTCM (rw)       : ORIGIN = 0x10000000, LENGTH = 64K     /* CCM RAM used for storage cache */
     RAM (xrw)       : ORIGIN = 0x20000000, LENGTH = 320K    /* SRAM1, SRAM2, SRAM3 */
 }

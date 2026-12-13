@@ -122,12 +122,13 @@ STATIC int lu_ioctl(uint8_t lun, int op, uint32_t *data) {
     if (lu == &pyb_flash_type) {
         switch (op) {
             case MP_BLOCKDEV_IOCTL_INIT:
-                storage_init();
+                if (storage_init() != 0) {
+                    return -1;
+                }
                 *data = 0;
                 return 0;
             case MP_BLOCKDEV_IOCTL_SYNC:
-                storage_flush();
-                return 0;
+                return storage_flush();
             case MP_BLOCKDEV_IOCTL_BLOCK_SIZE:
                 *data = storage_get_block_size();
                 return 0;
@@ -177,6 +178,7 @@ STATIC int8_t usbd_msc_Init(uint8_t lun_in) {
         int res = lu_ioctl(lun, MP_BLOCKDEV_IOCTL_INIT, &data);
         if (res != 0) {
             lu_flag_clr(lun, FLAGS_STARTED);
+            return -1;
         } else {
             lu_flag_set(lun, FLAGS_STARTED);
             if (data) {
@@ -286,8 +288,7 @@ STATIC int8_t usbd_msc_Read(uint8_t lun, uint8_t *buf, uint32_t blk_addr, uint16
     const void *lu = usbd_msc_lu_data[lun];
 
     if (lu == &pyb_flash_type) {
-        storage_read_blocks(buf, blk_addr, blk_len);
-        return 0;
+        return storage_read_blocks(buf, blk_addr, blk_len);
     #if MICROPY_HW_ENABLE_SDCARD
     } else if (lu == &pyb_sdcard_type
         #if MICROPY_HW_ENABLE_MMCARD
@@ -310,8 +311,7 @@ STATIC int8_t usbd_msc_Write(uint8_t lun, uint8_t *buf, uint32_t blk_addr, uint1
     const void *lu = usbd_msc_lu_data[lun];
 
     if (lu == &pyb_flash_type) {
-        storage_write_blocks(buf, blk_addr, blk_len);
-        return 0;
+        return storage_write_blocks(buf, blk_addr, blk_len);
     #if MICROPY_HW_ENABLE_SDCARD
     } else if (lu == &pyb_sdcard_type
         #if MICROPY_HW_ENABLE_MMCARD
