@@ -224,10 +224,12 @@ int specter_wipe_recover(void) {
     specter_hold_power();
     led_state(4, 1); // blue: wipe in progress
 
-    // Require the same storage policy that recorded the wipe. Switching policy
-    // must not skip the physical QSPI or erase legacy data in fallback mode.
+    // A non-erased word in exactly the current policy slot is a durable
+    // wipe request, including a torn program or a torn final sector erase.
+    // Reject the opposite or ambiguous policy, but repeat the idempotent
+    // wipe for any partially programmed word in our own slot.
     if (WIPE_RECORD[!MICROPY_HW_F469DISC_DISABLE_QSPI] != UINT32_MAX ||
-        WIPE_RECORD[MICROPY_HW_F469DISC_DISABLE_QSPI] != 0 ||
+        WIPE_RECORD[MICROPY_HW_F469DISC_DISABLE_QSPI] == UINT32_MAX ||
         storage_init() != 0) {
         return -MP_EIO;
     }
